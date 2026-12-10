@@ -31,11 +31,12 @@ node_modules
 # Config Files #
 ################
 config.json
+config.v2.json
 
 # Storage JSON #
 ################
 storage/*.json
-package-lock.json
+storage/*.json.tmp
 
 # Certs
 *.pem

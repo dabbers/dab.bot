@@ -1,27 +1,97 @@
 # dab.bot
-A bot written in Typescript that connects to various chat services such as Discord, Telegram, and IRC. The goal of the bot was to have a framework that can connect to multiple endpoints and work the same way regardless of the endpoint. A lot of information gets abstracted out, but considering a large portion of that information isn't needed for a typical bot, it's worth the abstraction. Various properts can be added on a per endpoint basis and used in a module, but the bot itself operates in a very abstract manner.
 
-An endpoint is just a connection that has a "me" object (who the bot is on this endpoint), and that's basically it. It understands how to join and leave channels (some endpoints don't support it). 
+A modular chat bot that speaks Discord, Telegram, and IRC natively through one adapter contract. Modules describe *what* to say as structured blocks; each adapter renders them in its platform's most native form — embeds and buttons on Discord, HTML and inline keyboards on Telegram, plain lines on IRC.
 
-Every endpoint needs to emit 3 different events: Join, Leave, and Message. Join is whenever a user joins a location the bot can see (usually a channel). Leave is when the user is no longer available in that channel. For IRC, a QUIT will be mapped to every channel that user was part of as a Leave. Message is pretty obvious. Each endpoint will provide its own extra details in the event, but the basis of each event will tell you who triggered the event, and what endpoint the event came from.
+## Layout
 
-Currently a work in progress. See the sample config for how to configure, then run tsc and then node bin/index.js to start the bot. You can see an example module in src/modules/. 
+```
+packages/core/             kernel: events, blocks, endpoint contract, storage, auth, module host
+packages/commands/         opt-in declarative command framework (routing, levels, throttle, native sync)
+packages/testkit/          in-memory TestEndpoint for driving the bot in tests
+packages/adapter-discord/  discord.js 14
+packages/adapter-telegram/ grammY
+packages/adapter-irc/      irc-framework 4
+modules/                   first-party modules (manage, sed, onconnect, webapi, streamnotify)
+apps/bot/                  the runnable: config -> endpoints + modules -> connect
+src/                       the legacy v1 bot, kept for reference until migration completes
+```
 
-I'm currently planning on having most modules be an NPM package. So you can include modules just by including them in the package.json. You can still include local modules though. Module and command support are basically working. I still have some tests to run but things are looking good.
+## Running
 
-# "Features"
+Requires Node 20+ (22 LTS recommended).
 
-* Connect to IRC *done*
-* Connect to Discord *done*
-* Connect to Telegram *done*
-* Connect to Microsoft BotFramework *Functional, probably buggy still*
-* Emits Messages *done*
-* Emits Join Messages
-* Emits Leave Messages (IRC will send quit and parts as same message)
-* Supports commands *Currently in progress*
-* Supports Modules *Mostly done*
-* Supports an auto saved config *Currently in progress, needs to add newly joined channels to list*
-* Some tests would be nice, but currently the code isn't very testable
-* A storage class that makes persisting bot state very easy.
+```
+npm install
+copy config.sample.v2.json config.v2.json   # then fill in tokens and owners
+npm start                                   # or: npm run dev (watch mode)
+```
 
+Useful scripts: `npm run typecheck`, `npm test`.
 
+## Concepts
+
+- **Endpoint** — one connection to a platform. Adapters normalize incoming events into a shared envelope (`message`, `interaction`, `join`, `leave`) with *stable string ids* for users and channels, declare a `capabilities` object, and expose the raw client via `endpoint.native` as the escape hatch.
+- **Blocks** — outgoing rich content: `heading`, `text`, `fields`, `code`, `image`, `actions(button|link|selectMenu)`. Buttons and selects route back as `interaction` events with your payload; on IRC buttons degrade to a "type !cmd" hint via the button's `fallback`, selects to an option list.
+- **Reply** — `event.reply()` is safe to call any number of times on every platform and returns a `SentMessage` handle with `edit()`/`delete()` for live-updating messages. Discord interaction lifecycles (defer / editReply / followUp) are handled inside the adapter.
+- **Edits propagate** — when a user edits a message that invoked a command (or a `??` eval line), the handler re-runs and its replies transparently *edit the bot's original responses* instead of double-posting. Incoming messages also carry `attachments` and `replyTo` context where the platform provides them.
+- **Auth** — levels 1 (everyone), 2 (trusted), 3 (admin). Owners come from config; everything else is a persisted grant (`!grant <user-id> <level>`), so admins can add admins. Granters can assign levels below their own; owners can assign up to 3.
+- **Commands** — the core kernel knows nothing about commands. The `@dabbot/commands` service routes prefixed text (`!cmd`), addressed messages (`@bot cmd`, DMs need no prefix), and native invocations (Discord slash, Telegram menu) to one handler, and bulk-syncs definitions to platforms that support native registration. Commands may declare a typed arg schema (`args: [{ name, type, required, choices, rest }]`) that renders as real typed slash-command options on Discord and parses positionally from text elsewhere; parsed values arrive in `ctx.options`, and bad input gets an automatic usage reply.
+
+## Writing a module
+
+Modules are plain typed packages — import the SDK, no runtime injection tricks:
+
+```ts
+import { defineModule, heading, actions, button } from '@dabbot/core';
+import { CommandsKey } from '@dabbot/commands';
+
+export default defineModule<{ greeting?: string }>({
+    name: 'hello',
+    setup(ctx) {
+        // events: auto-detached on unload, errors boxed
+        ctx.onMessage(async (ev) => {
+            if (ev.text.includes('hello')) await ev.reply(ctx.options.greeting ?? 'hi!');
+        });
+
+        // commands (optional service)
+        ctx.getService(CommandsKey).add({
+            name: 'poke',
+            description: 'Poke the bot',
+            handler: (cctx) => cctx.reply({
+                blocks: [heading('hey'), actions(button('Poke back', 'hello:poke', '!poke'))],
+            }),
+        });
+
+        // button presses come back as interactions
+        ctx.onInteraction(async (ev) => {
+            if (ev.kind === 'button' && ev.name === 'hello:poke') await ev.reply('ouch');
+        });
+
+        ctx.storage.set('loads', ctx.storage.get('loads', 0) + 1); // persisted per-module store
+        return () => { /* optional cleanup on unload */ };
+    },
+});
+```
+
+Register it in `apps/bot/src/index.ts` and reference it from `config.v2.json`:
+
+```json
+{ "name": "hello", "options": { "greeting": "yo" }, "endpoints": ["discord"] }
+```
+
+## First-party modules
+
+- **manage** — `grant`/`revoke`/`level`/`grants`, chat-defined commands (`addcmd name <js>`, persisted as data), `modules`, `announce`, `joinchan`, and the `??` eval REPL (level 3 only, deliberately unsandboxed — it's the owner's REPL).
+- **sed** — `s/typo/fix/` corrections against recent channel history.
+- **onconnect** — run actions on connect (join channels, NickServ identify via `raw`, announce).
+- **webapi** — shared HTTP(S) server; other modules mount routes via the `WebApiKey` service. Basic auth is actually verified now.
+- **streamnotify** — Twitch stream announcements via EventSub webhooks (the old PubSubHubbub API was shut down by Twitch in 2021). Mounts `/twitch` on webapi; create `stream.online`/`stream.offline` subscriptions externally (Twitch CLI) pointing at it, with `options.secret` matching the subscription secret.
+
+## Migrating from v1
+
+The legacy bot lives in `src/` untouched. Differences that matter when porting `config.json`:
+
+- Endpoints declare `platform` + unique `id`; connection details are flat fields (no `connectionString` arrays).
+- `managers` regex auth is replaced by `owners` (config) + persisted grants (`!grant`).
+- Per-endpoint modules become `endpoints: [...]` on the module entry.
+- Serialized command functions in `storage/botcmd.json` are replaced by `addcmd` data in `storage/module-manage.json`; re-add custom commands once via chat.

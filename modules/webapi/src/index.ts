@@ -1,0 +1,128 @@
+import { timingSafeEqual } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as http from 'node:http';
+import * as https from 'node:https';
+import { ServiceKey, defineModule } from '@dabbot/core';
+
+export interface WebApiOptions {
+    port: number;
+    host?: string;
+    /** Paths to TLS key/cert; HTTPS when both are set, plain HTTP otherwise. */
+    key?: string;
+    cert?: string;
+    /** Basic auth. Unlike v1, the password is actually checked. */
+    auth?: { username: string; password: string };
+}
+
+export type WebApiHandler = (
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    rest: string[],
+) => void | Promise<void>;
+
+export interface WebApiService {
+    /** Mount a handler at /<prefix>/...; rest receives the remaining path segments. */
+    register(prefix: string, handler: WebApiHandler): void;
+    unregister(prefix: string): void;
+}
+
+export const WebApiKey = new ServiceKey<WebApiService>('webapi');
+
+/** Read a request body with a hard size cap. */
+export function readBody(req: http.IncomingMessage, maxBytes = 256 * 1024): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        req.on('data', (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > maxBytes) {
+                reject(new Error('Request body too large'));
+                req.destroy();
+                return;
+            }
+            chunks.push(chunk);
+        });
+        req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+        req.on('error', reject);
+    });
+}
+
+function constantTimeEquals(a: string, b: string): boolean {
+    const bufA = Buffer.from(a);
+    const bufB = Buffer.from(b);
+    if (bufA.length !== bufB.length) return false;
+    return timingSafeEqual(bufA, bufB);
+}
+
+/** A tiny shared HTTP(S) server other modules mount routes on via the WebApi service. */
+export default defineModule<WebApiOptions>({
+    name: 'webapi',
+    setup(ctx) {
+        const options = ctx.options;
+        if (!options.port) throw new Error('webapi needs options.port');
+
+        const handlers = new Map<string, WebApiHandler>();
+
+        const service: WebApiService = {
+            register(prefix, handler) {
+                if (handlers.has(prefix)) throw new Error(`webapi route '${prefix}' is already registered`);
+                handlers.set(prefix, handler);
+                ctx.log.info(`route mounted: /${prefix}`);
+            },
+            unregister(prefix) {
+                handlers.delete(prefix);
+            },
+        };
+        ctx.bot.registerService(WebApiKey, service);
+        ctx.onDispose(() => ctx.bot.unregisterService(WebApiKey));
+
+        const onRequest = (req: http.IncomingMessage, res: http.ServerResponse): void => {
+            if (options.auth) {
+                const header = req.headers.authorization ?? '';
+                const token = header.split(/\s+/).pop() ?? '';
+                const [username, ...passParts] = Buffer.from(token, 'base64').toString().split(':');
+                const password = passParts.join(':');
+                if (!constantTimeEquals(username ?? '', options.auth.username) || !constantTimeEquals(password, options.auth.password)) {
+                    res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="dab.bot"' });
+                    res.end('Authentication required');
+                    return;
+                }
+            }
+
+            const segments = (req.url ?? '/').split('?')[0].split('/').filter((s) => s.length > 0);
+            if (segments.length === 0) {
+                res.writeHead(200, { 'Content-Type': 'text/plain' });
+                res.end(`dab.bot webapi\nroutes:\n${[...handlers.keys()].map((p) => `  /${p}`).join('\n')}\n`);
+                return;
+            }
+
+            const handler = handlers.get(segments[0]);
+            if (!handler) {
+                res.writeHead(404);
+                res.end('Not found');
+                return;
+            }
+
+            Promise.resolve(handler(req, res, segments.slice(1))).catch((err) => {
+                ctx.log.error(`handler '/${segments[0]}' failed:`, err);
+                if (!res.headersSent) res.writeHead(500);
+                res.end('Internal error');
+            });
+        };
+
+        const server =
+            options.key && options.cert
+                ? https.createServer({ key: fs.readFileSync(options.key), cert: fs.readFileSync(options.cert) }, onRequest)
+                : http.createServer(onRequest);
+
+        server.listen(options.port, options.host);
+        server.on('error', (err) => ctx.log.error('server error:', err));
+        ctx.log.info(`listening on ${options.host ?? '0.0.0.0'}:${options.port} (${options.key ? 'https' : 'http'})`);
+
+        return () =>
+            new Promise<void>((resolve) => {
+                server.close(() => resolve());
+                server.closeAllConnections?.();
+            });
+    },
+});
