@@ -13,7 +13,6 @@ packages/adapter-telegram/ grammY
 packages/adapter-irc/      irc-framework 4
 modules/                   first-party modules (manage, sed, calc, onconnect, webapi, streamnotify)
 apps/bot/                  the runnable: config -> endpoints + modules -> connect
-src/                       the legacy v1 bot, kept for reference until migration completes
 ```
 
 ## Running
@@ -106,7 +105,7 @@ Register it in `apps/bot/src/index.ts` and reference it from `config.v2.json`:
 
 ## Migrating from v1
 
-The legacy bot lives in `src/` untouched. Differences that matter when porting `config.json`:
+The v1 bot was removed from the tree; its last version is commit `ddfcf63` (`git show ddfcf63:config.sample.json`, `git checkout ddfcf63 -- src` to bring it back). Differences that matter when porting a v1 `config.json`:
 
 - Endpoints declare `platform` + unique `id`; connection details are flat fields (no `connectionString` arrays).
 - `managers` regex auth is replaced by `owners` (config) + persisted grants (`!grant`).
