@@ -3,6 +3,7 @@ import { CommandService } from '@dabbot/commands';
 import { DiscordEndpoint, type DiscordEndpointConfig } from '@dabbot/adapter-discord';
 import { TelegramEndpoint, type TelegramEndpointConfig } from '@dabbot/adapter-telegram';
 import { IrcEndpoint, type IrcEndpointConfig } from '@dabbot/adapter-irc';
+import calc from '@dabbot/module-calc';
 import manage from '@dabbot/module-manage';
 import onconnect from '@dabbot/module-onconnect';
 import sed from '@dabbot/module-sed';
@@ -19,6 +20,7 @@ const adapters: Record<string, (entry: EndpointEntry) => Endpoint> = {
 const modules: Record<string, BotModule<never>> = {
     manage: manage as BotModule<never>,
     sed: sed as BotModule<never>,
+    calc: calc as BotModule<never>,
     onconnect: onconnect as BotModule<never>,
     webapi: webapi as BotModule<never>,
     streamnotify: streamnotify as BotModule<never>,

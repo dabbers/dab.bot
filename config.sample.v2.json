@@ -35,6 +35,7 @@
     "modules": [
         { "name": "manage", "options": { "rawEvalPrefix": "??" } },
         { "name": "sed" },
+        { "name": "calc", "options": { "openExchangeRatesAppId": null } },
         {
             "name": "onconnect",
             "options": {

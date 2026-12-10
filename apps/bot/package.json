@@ -15,6 +15,7 @@
     "@dabbot/adapter-telegram": "*",
     "@dabbot/commands": "*",
     "@dabbot/core": "*",
+    "@dabbot/module-calc": "*",
     "@dabbot/module-manage": "*",
     "@dabbot/module-onconnect": "*",
     "@dabbot/module-sed": "*",

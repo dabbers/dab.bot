@@ -11,6 +11,7 @@ export default defineConfig({
             '@dabbot/testkit': r('./packages/testkit/src/index.ts'),
             '@dabbot/module-webapi': r('./modules/webapi/src/index.ts'),
             '@dabbot/module-sed': r('./modules/sed/src/index.ts'),
+            '@dabbot/module-calc': r('./modules/calc/src/index.ts'),
             '@dabbot/module-manage': r('./modules/manage/src/index.ts'),
             '@dabbot/module-onconnect': r('./modules/onconnect/src/index.ts'),
             '@dabbot/module-streamnotify': r('./modules/streamnotify/src/index.ts'),

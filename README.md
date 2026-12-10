@@ -11,7 +11,7 @@ packages/testkit/          in-memory TestEndpoint for driving the bot in tests
 packages/adapter-discord/  discord.js 14
 packages/adapter-telegram/ grammY
 packages/adapter-irc/      irc-framework 4
-modules/                   first-party modules (manage, sed, onconnect, webapi, streamnotify)
+modules/                   first-party modules (manage, sed, calc, onconnect, webapi, streamnotify)
 apps/bot/                  the runnable: config -> endpoints + modules -> connect
 src/                       the legacy v1 bot, kept for reference until migration completes
 ```
@@ -83,6 +83,7 @@ Register it in `apps/bot/src/index.ts` and reference it from `config.v2.json`:
 
 - **manage** — `grant`/`revoke`/`level`/`grants`, chat-defined commands (`addcmd name <js>`, persisted as data), `modules`, `announce`, `joinchan`, and the `??` eval REPL (level 3 only, deliberately unsandboxed — it's the owner's REPL).
 - **sed** — `s/typo/fix/` corrections against recent channel history.
+- **calc** — `calc <expression>`: arithmetic, functions, unit conversion, number bases, and currency (`calc 45 gb / 4 hours`, `calc 60 f to c`, `calc 15 usd to eur`). Backed by [dabbers/MathParser](https://github.com/dabbers/MathParser) compiled to WebAssembly and vendored in `modules/calc/vendor/mathparser` (see the README there to rebuild). Currency needs `options.openExchangeRatesAppId`; rates are cached in module storage and refreshed every `ratesRefreshHours` (default 12).
 - **onconnect** — run actions on connect (join channels, NickServ identify via `raw`, announce).
 - **webapi** — shared HTTP(S) server; other modules mount routes via the `WebApiKey` service. Basic auth is actually verified now.
 - **streamnotify** — Twitch stream announcements via EventSub webhooks (the old PubSubHubbub API was shut down by Twitch in 2021). Mounts `/twitch` on webapi; create `stream.online`/`stream.offline` subscriptions externally (Twitch CLI) pointing at it, with `options.secret` matching the subscription secret.

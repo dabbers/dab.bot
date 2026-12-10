@@ -20,6 +20,7 @@
             "@dabbot/adapter-irc": ["./packages/adapter-irc/src/index.ts"],
             "@dabbot/module-webapi": ["./modules/webapi/src/index.ts"],
             "@dabbot/module-sed": ["./modules/sed/src/index.ts"],
+            "@dabbot/module-calc": ["./modules/calc/src/index.ts"],
             "@dabbot/module-manage": ["./modules/manage/src/index.ts"],
             "@dabbot/module-onconnect": ["./modules/onconnect/src/index.ts"],
             "@dabbot/module-streamnotify": ["./modules/streamnotify/src/index.ts"]
