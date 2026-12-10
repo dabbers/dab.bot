@@ -1,0 +1,16 @@
+{
+  "name": "@dabbot/adapter-irc",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@dabbot/core": "*",
+    "irc-framework": "^4.14.0"
+  }
+}

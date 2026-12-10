@@ -1,0 +1,48 @@
+{
+    "logLevel": "info",
+    "storageDir": "./storage",
+    "owners": [
+        { "endpoint": "discord", "userId": "YOUR_DISCORD_USER_ID" },
+        { "endpoint": "telegram", "userId": "YOUR_TELEGRAM_NUMERIC_ID" },
+        { "endpoint": "ggxy", "account": "dab" }
+    ],
+    "endpoints": [
+        {
+            "platform": "discord",
+            "id": "discord",
+            "token": "DISCORD_BOT_TOKEN",
+            "commandPrefix": "!",
+            "commandGuildId": null,
+            "memberEvents": false
+        },
+        {
+            "platform": "telegram",
+            "id": "telegram",
+            "token": "TELEGRAM_BOT_TOKEN",
+            "commandPrefix": "/"
+        },
+        {
+            "platform": "irc",
+            "id": "ggxy",
+            "host": "irc.ggxy.co",
+            "port": 6667,
+            "tls": false,
+            "nick": "DiBot",
+            "channels": [{ "name": "#lobby" }],
+            "commandPrefix": "!"
+        }
+    ],
+    "modules": [
+        { "name": "manage", "options": { "rawEvalPrefix": "??" } },
+        { "name": "sed" },
+        { "name": "calc", "options": { "openExchangeRatesAppId": null } },
+        {
+            "name": "onconnect",
+            "options": {
+                "actions": [
+                    { "endpoint": "ggxy", "action": "raw", "args": ["PRIVMSG NickServ :IDENTIFY password"], "delay": 1000 }
+                ]
+            }
+        }
+    ]
+}

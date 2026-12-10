@@ -1,1 +1,1 @@
-node .\bin\index.js
+npm start

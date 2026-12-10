@@ -1,40 +1,31 @@
 {
   "name": "dab.bot",
-  "version": "1.0.0",
-  "description": "A modular bot that connects to various endpoints, such as IRC, Discord, Slack, etc, to perform functions.",
-  "main": "index.js",
-  "dependencies": {
-    "@types/node": "^12.20.55",
-    "botbuilder": "^4.18.0",
-    "discord.js": "^14.6.0",
-    "irc-framework": "^2.11.0",
-    "plex-api": "^5.3.2",
-    "refresh-token": "^1.0.0",
-    "source-map-support": "^0.5.21",
-    "telegraf": "^4.10.0",
-    "telegram-typings": "^4.0.0-beta",
-    "tmi.js": "^1.8.5",
-    "watchwithproxy": "^1.0.0",
-    "whois-json": "^2.0.4"
-  },
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "keywords": [
-    "bot",
-    "irc",
-    "irc",
-    "bot",
-    "discord",
-    "bot",
-    "slack",
-    "bot",
-    "slack",
-    "discord",
-    "skype",
-    "messenger",
-    "telegram"
+  "version": "2.0.0",
+  "private": true,
+  "description": "A modular chat bot that speaks Discord, Telegram, and IRC natively through one adapter contract.",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "modules/*",
+    "apps/*"
   ],
+  "scripts": {
+    "start": "tsx apps/bot/src/index.ts",
+    "dev": "tsx watch apps/bot/src/index.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm test",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.23.0",
+    "typescript": "^7.0.0",
+    "vitest": "^5.1.0"
+  },
+  "engines": {
+    "node": ">=24"
+  },
   "author": "David Barajas",
   "license": "MIT"
 }

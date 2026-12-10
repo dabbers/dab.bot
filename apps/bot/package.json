@@ -1,0 +1,25 @@
+{
+  "name": "@dabbot/app",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@dabbot/adapter-discord": "*",
+    "@dabbot/adapter-irc": "*",
+    "@dabbot/adapter-telegram": "*",
+    "@dabbot/commands": "*",
+    "@dabbot/core": "*",
+    "@dabbot/module-calc": "*",
+    "@dabbot/module-manage": "*",
+    "@dabbot/module-onconnect": "*",
+    "@dabbot/module-sed": "*",
+    "@dabbot/module-streamnotify": "*",
+    "@dabbot/module-webapi": "*"
+  }
+}
