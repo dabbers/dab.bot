@@ -189,17 +189,18 @@ export class TelegramEndpoint extends Endpoint {
         if (!from || !chat || from.is_bot) return;
 
         const me = this.bot?.botInfo;
+        const myName = me?.username;
         // Normalize "/cmd@OurBot args" -> "/cmd args"; ignore commands aimed at other bots.
         let text = rawText;
         const directed = text.match(/^(\/[A-Za-z0-9_]+)@(\w+)(\s|$)/);
-        if (directed && me) {
-            if (directed[2].toLowerCase() !== me.username.toLowerCase()) return;
+        if (directed && myName) {
+            if (directed[2].toLowerCase() !== myName.toLowerCase()) return;
             text = directed[1] + text.slice(directed[0].length - directed[3].length);
         }
 
         let addressedText: string | undefined;
-        if (me) {
-            const mention = text.match(new RegExp(`^@${me.username}[,:]?\\s+`, 'i'));
+        if (myName) {
+            const mention = text.match(new RegExp(`^@${myName}[,:]?\\s+`, 'i'));
             if (mention) addressedText = text.slice(mention[0].length);
         }
         const isDM = chat.type === 'private';

@@ -11,6 +11,6 @@
   },
   "dependencies": {
     "@dabbot/core": "*",
-    "discord.js": "^14.16.0"
+    "discord.js": "^14.28.1"
   }
 }

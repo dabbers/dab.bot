@@ -18,7 +18,7 @@ src/                       the legacy v1 bot, kept for reference until migration
 
 ## Running
 
-Requires Node 20+ (22 LTS recommended).
+Requires Node 24+ (pinned in `.node-version`; `fnm use` picks it up). Run `npm run check` for typecheck + tests.
 
 ```
 npm install

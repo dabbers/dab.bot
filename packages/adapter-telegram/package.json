@@ -11,6 +11,6 @@
   },
   "dependencies": {
     "@dabbot/core": "*",
-    "grammy": "^1.30.0"
+    "grammy": "^1.48.0"
   }
 }

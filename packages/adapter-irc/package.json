@@ -11,6 +11,6 @@
   },
   "dependencies": {
     "@dabbot/core": "*",
-    "irc-framework": "^4.13.0"
+    "irc-framework": "^4.14.0"
   }
 }
