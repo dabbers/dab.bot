@@ -51,7 +51,12 @@ export default defineModule<ManageOptions>({
                 description: cmd.description ?? 'custom command',
                 minLevel: cmd.minLevel,
                 handler: async (cctx) => {
-                    await compile(cmd.code)(bot, cctx, cctx.event);
+                    // A bare value is the reply: `addcmd hi "hello"` just works. Code that
+                    // replies itself returns a SentMessage (or nothing) and is left alone.
+                    const result = await compileExpression(cmd.code)(bot, cctx, cctx.event);
+                    if (typeof result === 'string' || typeof result === 'number' || typeof result === 'boolean') {
+                        await cctx.reply(truncate(String(result), 1500));
+                    }
                 },
             });
         };
@@ -132,7 +137,7 @@ export default defineModule<ManageOptions>({
 
         commands.add({
             name: 'addcmd',
-            description: 'Define a command from chat: addcmd <name> <js body> (bot, ctx, message in scope)',
+            description: 'Define a command from chat: addcmd <name> <js expression or body> (bot, ctx, message in scope)',
             minLevel: 3,
             handler: (cctx) => {
                 const [name, ...rest] = cctx.args;

@@ -96,7 +96,7 @@ Register it in `apps/bot/src/index.ts` and reference it from `config.v2.json`:
 
 ## First-party modules
 
-- **manage** — `grant`/`revoke`/`level`/`grants`, chat-defined commands (`addcmd name <js>`, persisted as data), `modules`, `announce`, `joinchan`, and the `??` eval REPL (level 3 only, deliberately unsandboxed — it's the owner's REPL).
+- **manage** — `grant`/`revoke`/`level`/`grants`, chat-defined commands (`addcmd name <js>`, persisted as data; a bare expression such as `addcmd hi "hello"` replies with its value), `modules`, `announce`, `joinchan`, and the `??` eval REPL (level 3 only, deliberately unsandboxed — it's the owner's REPL).
 - **sed** — `s/typo/fix/` corrections against recent channel history.
 - **calc** — `calc <expression>`: arithmetic, functions, unit conversion, number bases, and currency (`calc 45 gb / 4 hours`, `calc 60 f to c`, `calc 15 usd to eur`). Backed by [dabbers/MathParser](https://github.com/dabbers/MathParser) compiled to WebAssembly and vendored in `modules/calc/vendor/mathparser` (see the README there to rebuild). Currency needs `options.openExchangeRatesAppId`; rates are cached in module storage and refreshed every `ratesRefreshHours` (default 12).
 - **onconnect** — run actions on connect (join channels, NickServ identify via `raw`, announce).

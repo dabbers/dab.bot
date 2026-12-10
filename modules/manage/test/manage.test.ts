@@ -92,6 +92,22 @@ describe('dynamic commands', () => {
         expect(ev2.replies[0]?.content.text).toBe('hi bob');
     });
 
+    it('replies with the value of a bare expression', async () => {
+        endpoint.message('!addcmd hello "hello"', { user: owner });
+        endpoint.message('!addcmd who "hi " + ctx.user.name', { user: owner });
+        endpoint.message('!addcmd both const n = 2; return n * 21;', { user: owner });
+        await settle();
+
+        const alice = endpoint.user('alice');
+        const a = endpoint.message('!hello', { user: alice });
+        const b = endpoint.message('!who', { user: alice });
+        const c = endpoint.message('!both', { user: alice });
+        await settle();
+        expect(a.replies.map((r) => r.content.text)).toEqual(['hello']);
+        expect(b.replies.map((r) => r.content.text)).toEqual(['hi alice']);
+        expect(c.replies.map((r) => r.content.text)).toEqual(['42']);
+    });
+
     it('rejects syntax errors without storing them', async () => {
         const ev = endpoint.message('!addcmd broken this is not js (', { user: owner });
         await settle();
