@@ -1,0 +1,13 @@
+.git
+.github
+node_modules
+**/node_modules
+src
+storage
+config.json
+config.v2.json
+*.pem
+*.log
+**/test
+vitest.config.ts
+Start.bat

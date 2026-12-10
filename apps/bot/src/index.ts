@@ -31,7 +31,7 @@ async function main(): Promise<void> {
     const config = loadConfig(configPath);
 
     const bot = new Bot({
-        storageDir: config.storageDir ?? './storage',
+        storageDir: process.env.DABBOT_STORAGE_DIR ?? config.storageDir ?? './storage',
         logLevel: config.logLevel ?? 'info',
         owners: config.owners ?? [],
     });

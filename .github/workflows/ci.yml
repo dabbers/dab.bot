@@ -21,3 +21,13 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm audit --audit-level=high
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t dabbot .
+      - name: Boot check (expects the missing-variable error, proving the image loads the app)
+        run: |
+          docker run --rm dabbot 2>&1 | tee out.txt || true
+          grep -q 'environment variable(s) not set' out.txt

@@ -34,7 +34,39 @@ export function loadConfig(file: string): AppConfig {
         throw new Error(`Config file ${resolved} is not valid JSON: ${(err as Error).message}`);
     }
 
-    return validateConfig(parsed, resolved);
+    return validateConfig(interpolateEnv(parsed, process.env, resolved), resolved);
+}
+
+const ENV_REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
+
+/**
+ * Replace `${NAME}` / `${NAME:-default}` in every string value with environment
+ * variables, so secrets can live in the host's env (Docker, Dokploy, systemd)
+ * instead of the config file. Unset variables without a default are an error.
+ */
+export function interpolateEnv<T>(value: T, env: Record<string, string | undefined> = process.env, source = 'config'): T {
+    const missing = new Set<string>();
+    const walk = (node: unknown): unknown => {
+        if (typeof node === 'string') {
+            return node.replace(ENV_REF, (_match, name: string, fallback: string | undefined) => {
+                const found = env[name];
+                if (found !== undefined && found !== '') return found;
+                if (fallback !== undefined) return fallback;
+                missing.add(name);
+                return '';
+            });
+        }
+        if (Array.isArray(node)) return node.map(walk);
+        if (typeof node === 'object' && node !== null) {
+            return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, walk(child)]));
+        }
+        return node;
+    };
+    const result = walk(value) as T;
+    if (missing.size > 0) {
+        throw new Error(`${source}: environment variable(s) not set: ${[...missing].join(', ')}`);
+    }
+    return result;
 }
 
 export function validateConfig(parsed: unknown, source = 'config'): AppConfig {

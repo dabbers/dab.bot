@@ -28,6 +28,22 @@ npm start                                   # or: npm run dev (watch mode)
 
 Useful scripts: `npm run typecheck`, `npm test`.
 
+## Docker / Dokploy
+
+The `Dockerfile` builds a self-contained image (no build step; runs through tsx). It ships `config.docker.json` as `/config/config.json`, in which every secret is a `${VAR}` reference, so the container is configured purely with environment variables:
+
+| Variable | Purpose |
+|---|---|
+| `DISCORD_TOKEN`, `DISCORD_OWNER_ID` | Discord bot token and your user id |
+| `TELEGRAM_TOKEN`, `TELEGRAM_OWNER_ID` | Telegram bot token and your numeric id |
+| `IRC_NICKSERV_PASSWORD` | NickServ identify password |
+| `OPENEXCHANGERATES_APP_ID` | optional; enables currency in `calc` |
+| `LOG_LEVEL` | optional; default `info` |
+
+In Dokploy: create an Application from this repo with build type *Dockerfile*, set the variables under **Environment**, and add a **Volume Mount** at `/data` (grants, custom commands and cached rates live there — without it they are lost on every redeploy). No domain or port is needed unless you enable `webapi`. To change endpoints or modules, edit `config.docker.json`, or add a **File Mount** at `/config/config.json` with your own config.
+
+`${NAME}` and `${NAME:-default}` work in any string of any config file, not just in Docker; a missing variable without a default stops startup with a message naming it. `DABBOT_CONFIG` and `DABBOT_STORAGE_DIR` override the config path and storage directory.
+
 ## Concepts
 
 - **Endpoint** — one connection to a platform. Adapters normalize incoming events into a shared envelope (`message`, `interaction`, `join`, `leave`) with *stable string ids* for users and channels, declare a `capabilities` object, and expose the raw client via `endpoint.native` as the escape hatch.
