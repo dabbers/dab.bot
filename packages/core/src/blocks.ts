@@ -60,6 +60,8 @@ export interface SelectElement {
     payload: string;
     placeholder?: string;
     options: Array<{ label: string; value: string }>;
+    /** Text-command equivalent shown on platforms without menus (e.g. "!size <choice>"). */
+    fallback?: string;
 }
 
 export type ActionElement = ButtonElement | LinkElement | SelectElement;
@@ -99,7 +101,8 @@ export const selectMenu = (
     payload: string,
     options: Array<{ label: string; value: string }>,
     placeholder?: string,
-): SelectElement => ({ type: 'select', payload, options, placeholder });
+    fallback?: string,
+): SelectElement => ({ type: 'select', payload, options, placeholder, fallback });
 
 export function normalizeOutgoing(content: Outgoing): OutgoingMessage {
     return typeof content === 'string' ? { text: content } : content;
@@ -140,7 +143,8 @@ export function renderBlocksToText(message: OutgoingMessage): string[] {
                     if (element.type === 'link') {
                         lines.push(`${element.label}: ${element.url}`);
                     } else if (element.type === 'select') {
-                        lines.push(`${element.placeholder ?? 'Options'}: ${element.options.map((o) => o.label).join(' | ')}`);
+                        const choices = element.options.map((o) => (element.fallback ? o.value : o.label)).join(' | ');
+                        lines.push(`${element.placeholder ?? 'Options'}: ${choices}${element.fallback ? ` (type ${element.fallback})` : ''}`);
                     } else if (element.fallback) {
                         lines.push(`${element.label}: type ${element.fallback}`);
                     }

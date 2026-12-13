@@ -37,6 +37,22 @@ export abstract class Endpoint extends TypedEmitter<EndpointEventMap> {
     /** Send to a channel by stable id; the returned handle supports edit/delete. */
     abstract send(channelId: string, content: Outgoing, options?: SendOptions): Promise<SentMessage>;
 
+    /**
+     * A handle to an existing message from its stored ids, for updating it long after it
+     * was sent (live messages). Platforms without edits degrade: `edit` sends a new message.
+     */
+    messageRef(channelId: string, messageId: string): SentMessage {
+        return {
+            id: messageId,
+            channelId,
+            endpoint: this,
+            edit: async (content) => {
+                await this.send(channelId, content);
+            },
+            delete: async () => undefined,
+        };
+    }
+
     sendDM(_userId: string, _content: Outgoing, _options?: SendOptions): Promise<SentMessage> {
         return Promise.reject(new CapabilityError(this.platform, 'direct messages'));
     }

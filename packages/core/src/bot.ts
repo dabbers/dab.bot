@@ -1,5 +1,6 @@
 import { AuthService, type OwnerConfig } from './auth';
 import type { Endpoint } from './endpoint';
+import { LiveMessages } from './live';
 import { Logger, type LogLevel } from './logger';
 import { ModuleContext, type BotModule, type ModuleCleanup, type ModuleConfigEntry } from './module';
 import type { ServiceKey } from './services';
@@ -25,6 +26,8 @@ export class Bot {
     readonly endpoints = new Map<string, Endpoint>();
     readonly storage: StorageManager;
     auth!: AuthService;
+    /** Named, persistent messages that can be updated from anywhere, any time later. */
+    live!: LiveMessages;
 
     private readonly owners: OwnerConfig[];
     private readonly modules = new Map<string, LoadedModule>();
@@ -41,6 +44,8 @@ export class Bot {
     async init(): Promise<void> {
         if (this.initialized) return;
         this.auth = new AuthService(await this.storage.open('auth'), this.owners, this.log.child('auth'));
+        this.live = new LiveMessages(this.endpoints, await this.storage.open('live'), this.log.child('live'));
+        this.live.start();
         this.initialized = true;
     }
 
@@ -53,6 +58,8 @@ export class Bot {
         endpoint.on('connected', () => {
             this.log.info(`[${endpoint.id}] connected as ${endpoint.me?.name ?? '?'}`);
             this.events.emit('connected', endpoint);
+            // Copies of live messages on this endpoint may have missed updates while it was away.
+            void this.live?.resync(endpoint.id);
         });
         endpoint.on('disconnected', (reason) => {
             this.log.warn(`[${endpoint.id}] disconnected${reason ? `: ${reason}` : ''}`);
@@ -154,6 +161,7 @@ export class Bot {
 
     async shutdown(): Promise<void> {
         this.log.info('shutting down...');
+        this.live?.stop();
         for (const name of [...this.modules.keys()].reverse()) {
             await this.unloadModule(name).catch((err) => this.log.error(`unload '${name}' failed:`, err));
         }

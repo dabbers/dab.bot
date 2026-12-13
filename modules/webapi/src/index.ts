@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as https from 'node:https';
-import { ServiceKey, defineModule } from '@dabbot/core';
+import { ServiceKey, defineModule, type Outgoing } from '@dabbot/core';
 
 export interface WebApiOptions {
     port: number;
@@ -73,6 +73,39 @@ export default defineModule<WebApiOptions>({
                 handlers.delete(prefix);
             },
         };
+        // Live messages from outside the bot:
+        //   GET  /live                 list keys
+        //   POST /live/<key>/refresh   re-run the command that created the message
+        //   POST /live/<key>           replace its content (plain text, or JSON { text?, blocks? })
+        service.register('live', async (req, res, rest) => {
+            const json = (status: number, body: unknown): void => {
+                res.writeHead(status, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify(body));
+            };
+            const [rawKey, action] = rest;
+            if (!rawKey) return json(200, { keys: ctx.bot.live.keys() });
+            const key = decodeURIComponent(rawKey);
+            if (req.method !== 'POST') return json(405, { error: 'POST required' });
+            if (!ctx.bot.live.get(key)) return json(404, { error: `no live message '${key}'` });
+
+            if (action === 'refresh') return json(200, { refreshed: await ctx.bot.live.refresh(key) });
+            if (action !== undefined) return json(404, { error: 'unknown action' });
+
+            // Writing arbitrary content into a channel must not be open to the network.
+            if (!options.auth) return json(403, { error: 'pushing content requires webapi auth to be configured' });
+            const body = await readBody(req);
+            let content: Outgoing = body;
+            if ((req.headers['content-type'] ?? '').includes('json')) {
+                const parsed = JSON.parse(body) as { text?: unknown; blocks?: unknown };
+                if (typeof parsed.text !== 'string' && !Array.isArray(parsed.blocks)) return json(400, { error: 'need text or blocks' });
+                content = { text: typeof parsed.text === 'string' ? parsed.text : undefined, blocks: Array.isArray(parsed.blocks) ? parsed.blocks : undefined };
+            } else if (body.trim().length === 0) {
+                return json(400, { error: 'empty body' });
+            }
+            await ctx.bot.live.update(key, content);
+            return json(200, { updated: true });
+        });
+
         ctx.bot.registerService(WebApiKey, service);
         ctx.onDispose(() => ctx.bot.unregisterService(WebApiKey));
 

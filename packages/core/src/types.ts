@@ -134,6 +134,8 @@ export interface InteractionEvent extends EventBase {
     user: ChatUser;
     channel: ChatChannel;
     isDM: boolean;
+    /** For 'button'/'select': the message the control sits on, so a handler can update it in place. */
+    message?: SentMessage;
     reply(content: Outgoing, options?: ReplyOptions): Promise<SentMessage>;
     /** Acknowledge now, respond later — adapters that need it (Discord) implement this. */
     defer?(): Promise<void>;

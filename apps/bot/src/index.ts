@@ -3,6 +3,7 @@ import { CommandService } from '@dabbot/commands';
 import { DiscordEndpoint, type DiscordEndpointConfig } from '@dabbot/adapter-discord';
 import { TelegramEndpoint, type TelegramEndpointConfig } from '@dabbot/adapter-telegram';
 import { IrcEndpoint, type IrcEndpointConfig } from '@dabbot/adapter-irc';
+import { SlackEndpoint, type SlackEndpointConfig } from '@dabbot/adapter-slack';
 import calc from '@dabbot/module-calc';
 import manage from '@dabbot/module-manage';
 import onconnect from '@dabbot/module-onconnect';
@@ -14,6 +15,7 @@ const adapters: Record<string, (entry: EndpointEntry) => Endpoint> = {
     discord: (entry) => new DiscordEndpoint(entry as unknown as DiscordEndpointConfig),
     telegram: (entry) => new TelegramEndpoint(entry as unknown as TelegramEndpointConfig),
     irc: (entry) => new IrcEndpoint(entry as unknown as IrcEndpointConfig),
+    slack: (entry) => new SlackEndpoint(entry as unknown as SlackEndpointConfig),
 };
 
 // Local modules ship in the registry; npm-installed modules can be added here too.

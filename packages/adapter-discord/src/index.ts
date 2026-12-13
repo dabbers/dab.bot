@@ -174,6 +174,25 @@ export class DiscordEndpoint extends Endpoint {
         return this.wrapMessage(await channel.send(this.render(content)));
     }
 
+    override messageRef(channelId: string, messageId: string): SentMessage {
+        const messages = async (): Promise<Discord.MessageManager> => {
+            const channel = await this.native.channels.fetch(channelId);
+            if (!channel || !channel.isTextBased()) throw new Error(`Discord channel '${channelId}' not found`);
+            return channel.messages as Discord.MessageManager;
+        };
+        return {
+            id: messageId,
+            channelId,
+            endpoint: this,
+            edit: async (content) => {
+                await (await messages()).edit(messageId, this.renderEdit(content));
+            },
+            delete: async () => {
+                await (await messages()).delete(messageId);
+            },
+        };
+    }
+
     override async sendDM(userId: string, content: Outgoing): Promise<SentMessage> {
         const user = await this.native.users.fetch(userId);
         return this.wrapMessage(await user.send(this.render(content)));
@@ -258,7 +277,7 @@ export class DiscordEndpoint extends Endpoint {
             channelId: message.channelId,
             endpoint: this,
             edit: async (content) => {
-                await message.edit(this.render(content));
+                await message.edit(this.renderEdit(content));
             },
             delete: async () => {
                 await message.delete();
@@ -379,7 +398,7 @@ export class DiscordEndpoint extends Endpoint {
                 channelId: interaction.channelId ?? '',
                 endpoint: this,
                 edit: async (newContent) => {
-                    await response.edit(this.render(newContent));
+                    await response.edit(this.renderEdit(newContent));
                 },
                 delete: async () => {
                     await response.delete();
@@ -436,11 +455,43 @@ export class DiscordEndpoint extends Endpoint {
             channel: this.interactionChannel(interaction),
             isDM: !interaction.inGuild(),
             raw: interaction,
+            message: this.hostMessage(interaction),
             reply: this.interactionReply(interaction),
             defer: async () => {
                 if (!interaction.deferred && !interaction.replied) await interaction.deferUpdate();
             },
         };
+    }
+
+    /** The message a pressed control sits on. Its first edit doubles as the interaction's acknowledgement. */
+    private hostMessage(interaction: Discord.ButtonInteraction | Discord.StringSelectMenuInteraction): SentMessage {
+        let viaInteraction = false;
+        return {
+            id: interaction.message.id,
+            channelId: interaction.message.channelId,
+            endpoint: this,
+            edit: async (content) => {
+                const payload = this.renderEdit(content);
+                if (!interaction.replied && !interaction.deferred) {
+                    viaInteraction = true;
+                    await interaction.update(payload);
+                } else if (viaInteraction || (interaction.deferred && !interaction.replied)) {
+                    // update()/deferUpdate() bind the interaction's "reply" to the host message.
+                    viaInteraction = true;
+                    await interaction.editReply(payload);
+                } else {
+                    await interaction.message.edit(payload);
+                }
+            },
+            delete: async () => {
+                await interaction.message.delete();
+            },
+        };
+    }
+
+    /** Edits replace the whole message, so parts the new content lacks must be cleared explicitly. */
+    private renderEdit(content: Outgoing): Required<DiscordPayload> {
+        return { content: '', embeds: [], components: [], ...this.render(content) };
     }
 
     /** Render blocks natively: embeds for structure, real buttons for actions. */

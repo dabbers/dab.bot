@@ -3,6 +3,7 @@ export * from './blocks';
 export * from './bot';
 export * from './config';
 export * from './endpoint';
+export * from './live';
 export * from './logger';
 export * from './module';
 export * from './reply-tracker';

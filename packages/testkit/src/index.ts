@@ -36,7 +36,12 @@ export interface RecordedReply {
 }
 
 export type TestMessage = MessageEvent & { replies: RecordedReply[] };
-export type TestInteraction = InteractionEvent & { replies: RecordedReply[]; deferred: boolean };
+export type TestInteraction = InteractionEvent & {
+    replies: RecordedReply[];
+    deferred: boolean;
+    /** Contents written onto the message a pressed control sits on (in-place updates). */
+    hostEdits: OutgoingMessage[];
+};
 
 const DEFAULT_CAPS: Capabilities = {
     nativeCommands: true,
@@ -60,6 +65,11 @@ export class TestEndpoint extends Endpoint {
     joined: string[] = [];
     parted: string[] = [];
     nativeCommands: NativeCommandDef[] | null = null;
+    /** Edits/deletes made through messageRef handles (live messages). */
+    refEdits: Array<{ channelId: string; messageId: string; content: OutgoingMessage }> = [];
+    refDeletes: Array<{ channelId: string; messageId: string }> = [];
+    /** Message ids whose messageRef edits should fail, as if the message was deleted. */
+    gone = new Set<string>();
 
     private connected = false;
     private counter = 0;
@@ -93,6 +103,21 @@ export class TestEndpoint extends Endpoint {
         const record = { channelId, content: normalizeOutgoing(content) };
         this.sent.push(record);
         return this.handle(channelId, (edited) => (record.content = edited));
+    }
+
+    override messageRef(channelId: string, messageId: string): SentMessage {
+        return {
+            id: messageId,
+            channelId,
+            endpoint: this,
+            edit: async (content) => {
+                if (this.gone.has(messageId)) throw new Error('Unknown message');
+                this.refEdits.push({ channelId, messageId, content: normalizeOutgoing(content) });
+            },
+            delete: async () => {
+                this.refDeletes.push({ channelId, messageId });
+            },
+        };
     }
 
     override async sendDM(userId: string, content: Outgoing): Promise<SentMessage> {
@@ -201,7 +226,10 @@ export class TestEndpoint extends Endpoint {
     }
 
     /** Inject a button press / callback query. */
-    press(payload: string, options: { user?: ChatUser; channel?: ChatChannel; dm?: boolean } = {}): TestInteraction {
+    press(
+        payload: string,
+        options: { user?: ChatUser; channel?: ChatChannel; dm?: boolean; message?: SentMessage } = {},
+    ): TestInteraction {
         return this.interaction('button', payload, '', options);
     }
 
@@ -224,6 +252,8 @@ export class TestEndpoint extends Endpoint {
             dm?: boolean;
             options?: Record<string, string | number | boolean>;
             values?: string[];
+            /** The message the control sits on; defaults to one that records into hostEdits. */
+            message?: SentMessage;
         },
     ): TestInteraction {
         const user = options.user ?? this.user();
@@ -245,6 +275,8 @@ export class TestEndpoint extends Endpoint {
             isDM: options.dm ?? false,
             replies,
             deferred: false,
+            hostEdits: [],
+            message: kind === 'command' ? undefined : (options.message ?? this.handle(channel.id, (edited) => event.hostEdits.push(edited))),
             reply: async (content, replyOptions) => {
                 const record: RecordedReply = {
                     content: normalizeOutgoing(content),

@@ -17,6 +17,7 @@ COPY packages/testkit/package.json packages/testkit/
 COPY packages/adapter-discord/package.json packages/adapter-discord/
 COPY packages/adapter-telegram/package.json packages/adapter-telegram/
 COPY packages/adapter-irc/package.json packages/adapter-irc/
+COPY packages/adapter-slack/package.json packages/adapter-slack/
 COPY modules/calc/package.json modules/calc/
 COPY modules/manage/package.json modules/manage/
 COPY modules/onconnect/package.json modules/onconnect/

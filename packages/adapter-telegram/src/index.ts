@@ -100,7 +100,8 @@ export class TelegramEndpoint extends Endpoint {
             // Clear the client-side spinner immediately; module replies are separate messages.
             void ctx.answerCallbackQuery().catch(() => undefined);
             const from = ctx.callbackQuery.from;
-            const chat = ctx.callbackQuery.message?.chat;
+            const host = ctx.callbackQuery.message;
+            const chat = host?.chat;
             const isDM = chat?.type === 'private';
 
             // Select menus degrade to button grids: data = "sel|payload|value".
@@ -128,6 +129,7 @@ export class TelegramEndpoint extends Endpoint {
                     : { id: String(from.id), name: from.first_name, kind: 'dm' },
                 isDM: isDM ?? false,
                 raw: ctx,
+                message: host && chat ? this.wrapSent(String(chat.id), host.message_id, 'text' in host && host.text !== undefined ? 'text' : 'caption') : undefined,
                 reply: (content) => this.deliver(String(chat?.id ?? from.id), this.render(content)),
             });
         });
@@ -157,6 +159,10 @@ export class TelegramEndpoint extends Endpoint {
 
     async send(channelId: string, content: Outgoing, _options?: SendOptions): Promise<SentMessage> {
         return this.deliver(channelId, this.render(content));
+    }
+
+    override messageRef(channelId: string, messageId: string): SentMessage {
+        return this.wrapSent(channelId, Number(messageId), 'text');
     }
 
     override async sendDM(userId: string, content: Outgoing): Promise<SentMessage> {
@@ -296,17 +302,22 @@ export class TelegramEndpoint extends Endpoint {
             endpoint: this,
             edit: async (content) => {
                 const rendered = this.render(content);
-                if (mode === 'text') {
-                    await this.native.api.editMessageText(chatId, messageId, rendered.html, {
-                        parse_mode: 'HTML',
-                        reply_markup: rendered.keyboard,
-                    });
-                } else {
-                    await this.native.api.editMessageCaption(chatId, messageId, {
-                        caption: rendered.html,
-                        parse_mode: 'HTML',
-                        reply_markup: rendered.keyboard,
-                    });
+                try {
+                    if (mode === 'text') {
+                        await this.native.api.editMessageText(chatId, messageId, rendered.html, {
+                            parse_mode: 'HTML',
+                            reply_markup: rendered.keyboard,
+                        });
+                    } else {
+                        await this.native.api.editMessageCaption(chatId, messageId, {
+                            caption: rendered.html,
+                            parse_mode: 'HTML',
+                            reply_markup: rendered.keyboard,
+                        });
+                    }
+                } catch (err) {
+                    // A refresh that produces identical content is not a failure.
+                    if (!/message is not modified/i.test(err instanceof Error ? err.message : String(err))) throw err;
                 }
             },
             delete: async () => {

@@ -18,6 +18,7 @@
             "@dabbot/adapter-discord": ["./packages/adapter-discord/src/index.ts"],
             "@dabbot/adapter-telegram": ["./packages/adapter-telegram/src/index.ts"],
             "@dabbot/adapter-irc": ["./packages/adapter-irc/src/index.ts"],
+            "@dabbot/adapter-slack": ["./packages/adapter-slack/src/index.ts"],
             "@dabbot/module-webapi": ["./modules/webapi/src/index.ts"],
             "@dabbot/module-sed": ["./modules/sed/src/index.ts"],
             "@dabbot/module-calc": ["./modules/calc/src/index.ts"],

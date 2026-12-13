@@ -1,6 +1,6 @@
 # dab.bot
 
-A modular chat bot that speaks Discord, Telegram, and IRC natively through one adapter contract. Modules describe *what* to say as structured blocks; each adapter renders them in its platform's most native form — embeds and buttons on Discord, HTML and inline keyboards on Telegram, plain lines on IRC.
+A modular chat bot that speaks Discord, Telegram, IRC, and Slack natively through one adapter contract. Modules describe *what* to say as structured blocks; each adapter renders them in its platform's most native form — embeds and buttons on Discord, HTML and inline keyboards on Telegram, plain lines on IRC.
 
 ## Layout
 
@@ -11,6 +11,7 @@ packages/testkit/          in-memory TestEndpoint for driving the bot in tests
 packages/adapter-discord/  discord.js 14
 packages/adapter-telegram/ grammY
 packages/adapter-irc/      irc-framework 4
+packages/adapter-slack/    Slack Socket Mode + Block Kit
 modules/                   first-party modules (manage, sed, calc, onconnect, webapi, streamnotify)
 apps/bot/                  the runnable: config -> endpoints + modules -> connect
 ```
@@ -49,8 +50,24 @@ In Dokploy: create an Application from this repo with build type *Dockerfile*, s
 - **Blocks** — outgoing rich content: `heading`, `text`, `fields`, `code`, `image`, `actions(button|link|selectMenu)`. Buttons and selects route back as `interaction` events with your payload; on IRC buttons degrade to a "type !cmd" hint via the button's `fallback`, selects to an option list.
 - **Reply** — `event.reply()` is safe to call any number of times on every platform and returns a `SentMessage` handle with `edit()`/`delete()` for live-updating messages. Discord interaction lifecycles (defer / editReply / followUp) are handled inside the adapter.
 - **Edits propagate** — when a user edits a message that invoked a command (or a `??` eval line), the handler re-runs and its replies transparently *edit the bot's original responses* instead of double-posting. Incoming messages also carry `attachments` and `replyTo` context where the platform provides them.
+- **Command controls** — `ctx.ui.button(label, "roll 20")` and `ctx.ui.select("roll", [...])` make controls that run a command as whoever uses them, through the normal level, throttle and argument checks; text-only platforms show the command to type instead. Pass `{ update: true }` and the command's reply replaces the message the control sits on (a counter, a pager, a poll) instead of posting a new one.
+- **Live messages** — `ctx.live(key, content, { every? })` posts a named message, or updates it in place if it already exists; locations persist across restarts. Anything can refresh it later: `bot.live.update(key, content)` pushes new content, `bot.live.refresh(key)` re-runs the command that created it, `every` does that on a timer (minimum 15 s), and the webapi module exposes both over HTTP (`POST /live/<key>/refresh`, and `POST /live/<key>` with text or `{ text, blocks }` when webapi auth is configured). One key can be shown in many places: run `mirror <key>` in any channel on any endpoint (or call `bot.live.mirror(key, endpointId, channelId)`) and that copy stays in sync with the rest — an update, a refresh, or an `{ update: true }` button pressed on any copy changes all of them together, and a copy whose endpoint was offline catches up when it reconnects. `lives`, `unmirror <key>` and `dellive <key>` manage them from chat. On IRC an update is a new line.
 - **Auth** — levels 1 (everyone), 2 (trusted), 3 (admin). Owners come from config; everything else is a persisted grant (`!grant <user-id> <level>`), so admins can add admins. Granters can assign levels below their own; owners can assign up to 3.
 - **Commands** — the core kernel knows nothing about commands. The `@dabbot/commands` service routes prefixed text (`!cmd`), addressed messages (`@bot cmd`, DMs need no prefix), and native invocations (Discord slash, Telegram menu) to one handler, and bulk-syncs definitions to platforms that support native registration. Commands may declare a typed arg schema (`args: [{ name, type, required, choices, rest }]`) that renders as real typed slash-command options on Discord and parses positionally from text elsewhere; parsed values arrive in `ctx.options`, and bad input gets an automatic usage reply.
+
+## Slack
+
+Create a Slack app with Socket Mode enabled (no public URL needed), then add an endpoint:
+
+```json
+{ "platform": "slack", "id": "slack", "botToken": "${SLACK_BOT_TOKEN}", "appToken": "${SLACK_APP_TOKEN}", "commandPrefix": "!" }
+```
+
+- **Tokens:** `botToken` is the bot token (`xoxb-`); `appToken` is an app-level token (`xapp-`) with `connections:write`.
+- **Bot scopes:** `chat:write`, `channels:history`, `groups:history`, `im:history`, `mpim:history`, `users:read`, `channels:read`, plus `commands` for slash commands, `im:write` for DMs and `channels:join` for `joinchan`.
+- **Event subscriptions:** `message.channels`, `message.groups`, `message.im`, `message.mpim`; turn on Interactivity for buttons and menus.
+- **Slash commands:** Slack only lets you declare these in the app settings, so they are not synced. Any you declare there are routed to the command of the same name; `!cmd` and `@bot cmd` work without declaring anything.
+- **File attachments** arrive as `url_private` links, which need the bot token to download, so `importcmds` does not work from Slack yet.
 
 ## Writing a module
 
@@ -96,7 +113,7 @@ Register it in `apps/bot/src/index.ts` and reference it from `config.v2.json`:
 
 ## First-party modules
 
-- **manage** — `grant`/`revoke`/`level`/`grants`, chat-defined commands (`addcmd name <js>`, persisted as data; a bare expression such as `addcmd hi "hello"` replies with its value), `modules`, `announce`, `joinchan`, and the `??` eval REPL (level 3 only, deliberately unsandboxed — it's the owner's REPL).
+- **manage** — `grant`/`revoke`/`level`/`grants`, chat-defined commands (`addcmd name <js>`, persisted as data; a bare expression such as `addcmd hi "hello"` replies with its value; `addcmd greet(name, times:int=1, mood:happy|sad?, ...note?) <js>` declares named parameters that are local variables in the code and real typed options on Discord; `showcmd name` prints a definition back; `ui` builds interactive replies where every control is a command, e.g. `addcmd roll(sides:int=6) => [ui.heading("d" + sides), ui.button("d20", "roll 20"), ui.select("roll", ["4", "8"], "Sides")]` — real buttons and menus on Discord/Telegram, `d20: type !roll 20` on IRC (module code gets the same builders as `ctx.ui`); `importcmds` loads a whole JSON file of them from a message attachment), `modules`, `announce`, `joinchan`, and the `??` eval REPL (level 3 only, deliberately unsandboxed — it's the owner's REPL).
 - **sed** — `s/typo/fix/` corrections against recent channel history.
 - **calc** — `calc <expression>`: arithmetic, functions, unit conversion, number bases, and currency (`calc 45 gb / 4 hours`, `calc 60 f to c`, `calc 15 usd to eur`). Backed by [dabbers/MathParser](https://github.com/dabbers/MathParser) compiled to WebAssembly and vendored in `modules/calc/vendor/mathparser` (see the README there to rebuild). Currency needs `options.openExchangeRatesAppId`; rates are cached in module storage and refreshed every `ratesRefreshHours` (default 12).
 - **onconnect** — run actions on connect (join channels, NickServ identify via `raw`, announce).

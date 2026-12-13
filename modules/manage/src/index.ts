@@ -1,6 +1,7 @@
 import { inspect } from 'node:util';
-import { code, defineModule, type Bot, type ChatUser, type MessageEvent } from '@dabbot/core';
-import { CommandsKey, type CommandContext, type CommandService } from '@dabbot/commands';
+import { code, defineModule, type Bot, type ChatUser, type CommandArgDef, type MessageEvent } from '@dabbot/core';
+import { CommandsKey, toOutgoing, type CommandContext, type CommandService, type Ui } from '@dabbot/commands';
+import { formatSignature, parseDefinition, variableFor, type DefaultValue } from './signature';
 
 export interface ManageOptions {
     /** Prefix for the inline eval REPL (admin only). Default '??'. */
@@ -12,9 +13,22 @@ interface StoredCommand {
     code: string;
     minLevel: number;
     description?: string;
+    /**
+     * Named, typed parameters (`addcmd name(a, b:int) ...` or importcmds). Each is a
+     * local variable in the code and is also in `ctx.options`.
+     */
+    args?: CommandArgDef[];
+    /** Values for optional parameters that were left out. */
+    defaults?: Record<string, DefaultValue>;
 }
 
-type EvalFn = (bot: Bot, ctx: CommandContext | undefined, message: unknown) => Promise<unknown>;
+type EvalFn = (
+    bot: Bot,
+    ctx: CommandContext | undefined,
+    message: unknown,
+    ui: Ui | undefined,
+    ...params: unknown[]
+) => Promise<unknown>;
 
 const AsyncFunction = Object.getPrototypeOf(async function () {
     /* prototype probe */
@@ -22,6 +36,7 @@ const AsyncFunction = Object.getPrototypeOf(async function () {
 
 const COMMAND_NAME = /^[a-z0-9_-]{1,32}$/;
 const STORE_KEY = 'commands';
+const MAX_IMPORT_BYTES = 256 * 1024;
 
 /**
  * Bot administration: dynamic auth grants, chat-defined commands persisted as
@@ -34,29 +49,35 @@ export default defineModule<ManageOptions>({
         const commands = ctx.getService(CommandsKey);
         const bot = ctx.bot;
 
-        const compile = (source: string): EvalFn => new AsyncFunction('bot', 'ctx', 'message', source);
-        const compileExpression = (source: string): EvalFn => {
+        const compileExpression = (source: string, params: string[] = []): EvalFn => {
             try {
-                return new AsyncFunction('bot', 'ctx', 'message', `return (${source});`);
+                return new AsyncFunction('bot', 'ctx', 'message', 'ui', ...params, `return (${source});`);
             } catch {
-                return compile(source);
+                return new AsyncFunction('bot', 'ctx', 'message', 'ui', ...params, source);
             }
         };
+        /** Compile a stored command with its parameters bound as local variables. Throws on bad code or names. */
+        const compileCommand = (cmd: Pick<StoredCommand, 'code' | 'args'>): EvalFn =>
+            compileExpression(cmd.code, bindable(cmd.args).map((a) => variableFor(a.name)));
 
         const stored = (): Record<string, StoredCommand> => ctx.storage.get(STORE_KEY, {});
 
         const registerDynamic = (cmd: StoredCommand): void => {
+            const run = compileCommand(cmd);
+            const params = bindable(cmd.args);
             commands.add({
                 name: cmd.name,
                 description: cmd.description ?? 'custom command',
                 minLevel: cmd.minLevel,
+                args: cmd.args,
                 handler: async (cctx) => {
-                    // A bare value is the reply: `addcmd hi "hello"` just works. Code that
+                    // A bare value is the reply: `addcmd hi "hello"` just works, and so do ui
+                    // parts (`[ui.heading("Dice"), ui.button("d20", "roll 20")]`). Code that
                     // replies itself returns a SentMessage (or nothing) and is left alone.
-                    const result = await compileExpression(cmd.code)(bot, cctx, cctx.event);
-                    if (typeof result === 'string' || typeof result === 'number' || typeof result === 'boolean') {
-                        await cctx.reply(truncate(String(result), 1500));
-                    }
+                    for (const [key, value] of Object.entries(cmd.defaults ?? {})) cctx.options[key] ??= value;
+                    const result = await run(bot, cctx, cctx.event, cctx.ui, ...params.map((a) => cctx.options[a.name]));
+                    const out = toOutgoing(result);
+                    if (out !== undefined) await cctx.reply(typeof out === 'string' ? truncate(out, 1500) : out);
                 },
             });
         };
@@ -137,28 +158,41 @@ export default defineModule<ManageOptions>({
 
         commands.add({
             name: 'addcmd',
-            description: 'Define a command from chat: addcmd <name> <js expression or body> (bot, ctx, message in scope)',
+            description: 'Define a command: addcmd <name>[(param, count:int=1, ...rest)] <js expression or body>',
             minLevel: 3,
             handler: (cctx) => {
-                const [name, ...rest] = cctx.args;
-                const source = rest.join(' ');
-                if (!name || !source) return cctx.reply('Usage: addcmd <name> <javascript body>', { ephemeral: true });
-                const lower = name.toLowerCase();
+                const parsed = parseDefinition(cctx.argText.trim());
+                if ('error' in parsed) return cctx.reply(parsed.error, { ephemeral: true });
+                const lower = parsed.name;
                 if (!COMMAND_NAME.test(lower)) return cctx.reply('Command names must match [a-z0-9_-]{1,32}.', { ephemeral: true });
                 if (commands.has(lower)) return cctx.reply(`'${lower}' already exists — delcmd it first.`, { ephemeral: true });
 
+                const cmd: StoredCommand = { name: lower, code: parsed.code, minLevel: 1 };
+                if (parsed.args && parsed.args.length > 0) cmd.args = parsed.args;
+                if (parsed.defaults) cmd.defaults = parsed.defaults;
                 try {
-                    compile(source);
+                    compileCommand(cmd);
                 } catch (err) {
                     return cctx.reply(`Syntax error: ${err instanceof Error ? err.message : String(err)}`, { ephemeral: true });
                 }
 
-                const cmd: StoredCommand = { name: lower, code: source, minLevel: 1 };
                 const all = stored();
                 all[lower] = cmd;
                 ctx.storage.set(STORE_KEY, all);
                 registerDynamic(cmd);
-                return cctx.reply(`Command '${lower}' added.`);
+                return cctx.reply(`Command '${formatSignature(lower, cmd.args, cmd.defaults)}' added.`);
+            },
+        });
+
+        commands.add({
+            name: 'showcmd',
+            description: 'Show the definition of a chat-defined command: showcmd <name>',
+            minLevel: 3,
+            handler: (cctx) => {
+                const cmd = stored()[(cctx.args[0] ?? '').toLowerCase()];
+                if (!cmd) return cctx.reply(`'${cctx.args[0] ?? ''}' is not a chat-defined command.`, { ephemeral: true });
+                const text = truncate(`${formatSignature(cmd.name, cmd.args, cmd.defaults)} ${cmd.code}`, 1500);
+                return cctx.reply({ text, blocks: [code(text, 'js')] }, { ephemeral: true });
             },
         });
 
@@ -178,12 +212,139 @@ export default defineModule<ManageOptions>({
         });
 
         commands.add({
+            name: 'importcmds',
+            description: 'Import chat-defined commands from an attached JSON file (add "replace" to overwrite)',
+            minLevel: 3,
+            handler: async (cctx) => {
+                const attachment = 'attachments' in cctx.event ? cctx.event.attachments?.[0] : undefined;
+                if (!attachment) {
+                    return cctx.reply('Send this as a message with the commands JSON file attached.', { ephemeral: true });
+                }
+                if ((attachment.size ?? 0) > MAX_IMPORT_BYTES) return cctx.reply('That file is too large.', { ephemeral: true });
+
+                let parsed: unknown;
+                try {
+                    const res = await fetch(attachment.url, { signal: AbortSignal.timeout(15_000) });
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const body = await res.text();
+                    if (body.length > MAX_IMPORT_BYTES) throw new Error('file too large');
+                    parsed = JSON.parse(body);
+                } catch (err) {
+                    return cctx.reply(`Could not read the file: ${err instanceof Error ? err.message : String(err)}`, { ephemeral: true });
+                }
+
+                // Accept a storage file ({ commands: {...} }), a bare name -> command map, or an array.
+                const root = (parsed as { commands?: unknown } | null)?.commands ?? parsed;
+                const entries = Array.isArray(root) ? root : typeof root === 'object' && root !== null ? Object.values(root) : [];
+                if (entries.length === 0) return cctx.reply('No commands found in that file.', { ephemeral: true });
+
+                const replace = cctx.args[0]?.toLowerCase() === 'replace';
+                const all = stored();
+                const added: string[] = [];
+                const skipped: string[] = [];
+                const invalid: string[] = [];
+
+                for (const entry of entries as Array<Partial<StoredCommand> | null>) {
+                    const name = typeof entry?.name === 'string' ? entry.name.toLowerCase() : '';
+                    const level = entry?.minLevel ?? 1;
+                    if (!entry || !COMMAND_NAME.test(name) || typeof entry.code !== 'string' || ![1, 2, 3].includes(level)) {
+                        invalid.push(name || '(unnamed)');
+                        continue;
+                    }
+                    const args = Array.isArray(entry.args) ? entry.args : undefined;
+                    try {
+                        compileCommand({ code: entry.code, args });
+                    } catch {
+                        invalid.push(name);
+                        continue;
+                    }
+                    if (commands.has(name)) {
+                        // Only chat-defined commands can be replaced; built-ins are never touched.
+                        if (!replace || !all[name]) {
+                            skipped.push(name);
+                            continue;
+                        }
+                        commands.remove(name);
+                    }
+                    const cmd: StoredCommand = {
+                        name,
+                        code: entry.code,
+                        minLevel: level,
+                        description: typeof entry.description === 'string' ? entry.description : undefined,
+                        args,
+                        defaults: typeof entry.defaults === 'object' && entry.defaults !== null ? entry.defaults : undefined,
+                    };
+                    all[name] = cmd;
+                    registerDynamic(cmd);
+                    added.push(name);
+                }
+
+                ctx.storage.set(STORE_KEY, all);
+                const lines = [`Imported ${added.length}: ${added.join(', ') || '-'}`];
+                if (skipped.length > 0) lines.push(`Skipped ${skipped.length} (already exist): ${skipped.join(', ')}`);
+                if (invalid.length > 0) lines.push(`Invalid ${invalid.length}: ${invalid.join(', ')}`);
+                return cctx.reply(lines.join('\n'));
+            },
+        });
+
+        commands.add({
             name: 'cmds',
             description: 'List chat-defined commands',
             minLevel: 3,
             handler: (cctx) => {
                 const names = Object.keys(stored());
                 return cctx.reply(names.length > 0 ? names.join(', ') : 'No chat-defined commands.', { ephemeral: true });
+            },
+        });
+
+        commands.add({
+            name: 'lives',
+            description: 'List live messages',
+            minLevel: 3,
+            handler: (cctx) => {
+                const lines = bot.live.keys().map((key) => {
+                    const r = bot.live.get(key)!;
+                    const where = r.targets.map((t) => `${t.endpointId}/${t.channelId}${t.stale ? ' (behind)' : ''}`).join(', ');
+                    return `${key}: ${where}${r.every ? ` every ${r.every}s` : ''}`;
+                });
+                return cctx.reply(lines.length > 0 ? lines.join('\n') : 'No live messages.', { ephemeral: true });
+            },
+        });
+
+        commands.add({
+            name: 'mirror',
+            description: 'Show a live message in this channel too, kept in sync with every other copy: mirror <key>',
+            minLevel: 3,
+            handler: async (cctx) => {
+                const key = cctx.argText.trim();
+                const sent = key.length > 0 ? await bot.live.mirror(key, cctx.endpoint.id, cctx.channel.id) : undefined;
+                // The copy itself is the confirmation; only speak up when there is nothing to show.
+                if (!sent) return cctx.reply(`No live message '${key}'. Known: ${bot.live.keys().join(', ') || 'none'}`, { ephemeral: true });
+                return undefined;
+            },
+        });
+
+        commands.add({
+            name: 'unmirror',
+            description: 'Remove the copy of a live message from this channel: unmirror <key>',
+            minLevel: 3,
+            handler: async (cctx) => {
+                const key = cctx.argText.trim();
+                const removed = await bot.live.unmirror(key, cctx.endpoint.id, cctx.channel.id, { deleteMessage: true });
+                return cctx.reply(removed ? `Removed this channel's copy of '${key}'.` : `This channel has no copy of '${key}'.`, {
+                    ephemeral: true,
+                });
+            },
+        });
+
+        commands.add({
+            name: 'dellive',
+            description: 'Stop tracking a live message and delete every copy: dellive <key>',
+            minLevel: 3,
+            handler: async (cctx) => {
+                const key = cctx.argText.trim();
+                const removed = key.length > 0 && (await bot.live.remove(key, { deleteMessage: true }));
+                return cctx.reply(removed ? `Live message '${key}' removed.` : `No live message '${key}'.`, { ephemeral: true });
             },
         });
 
@@ -231,7 +392,7 @@ export default defineModule<ManageOptions>({
             if (bot.auth.levelFor(ev.endpoint.id, ev.user) < 3) return; // silent: don't advertise the REPL
 
             try {
-                const result = await compileExpression(source)(bot, undefined, ev);
+                const result = await compileExpression(source)(bot, undefined, ev, undefined);
                 const printed = typeof result === 'string' ? result : inspect(result, { depth: 2, maxArrayLength: 25 });
                 await ev.reply({ text: truncate(printed, 1500), blocks: [code(truncate(printed, 1500), 'js')] });
             } catch (err) {
@@ -240,6 +401,20 @@ export default defineModule<ManageOptions>({
         });
     },
 });
+
+/**
+ * Parameters that become local variables. Imported files can carry any arg name, so ones
+ * that would shadow bot/ctx/message or aren't identifiers stay reachable via ctx.options only.
+ */
+function bindable(args: CommandArgDef[] | undefined): CommandArgDef[] {
+    const seen = new Set(['bot', 'ctx', 'message', 'ui']);
+    return (args ?? []).filter((a) => {
+        const variable = typeof a?.name === 'string' ? variableFor(a.name) : '';
+        if (!/^[A-Za-z_$][\w$]*$/.test(variable) || seen.has(variable)) return false;
+        seen.add(variable);
+        return true;
+    });
+}
 
 /** Accept raw ids, Discord mentions (<@123>), and @names. */
 function parseUserToken(token: string): string {

@@ -15,7 +15,31 @@ import {
 } from '@dabbot/core';
 import { parseStructuredArgs, parseTextArgs, usageFor, type ArgValue } from './args';
 
+import { COMMAND_PAYLOAD, UPDATE_PAYLOAD, createUi, toOutgoing, type Ui, type UiPart } from './ui';
+
 export { usageFor, type ArgValue, type ParsedArgs } from './args';
+export { COMMAND_PAYLOAD, UPDATE_PAYLOAD, createUi, toOutgoing, type ControlOptions, type Ui, type UiPart } from './ui';
+
+/** What the command service stores on a live message so it can re-run the command that made it. */
+interface LiveSource {
+    endpointId: string;
+    line: string;
+    user: ChatUser;
+    channel: ChatChannel;
+    isDM: boolean;
+}
+
+/** What handlers may send: a string, a full message, or ui parts (one, or a list) to assemble. */
+export type Replyable = Outgoing | UiPart | UiPart[];
+
+const asOutgoing = (content: Replyable): Outgoing => toOutgoing(content) ?? (content as Outgoing);
+
+interface DispatchOptions {
+    /** The first public reply replaces the message the pressed control sits on. */
+    inPlace?: boolean;
+    /** Re-running for a live message: replies go to it, and throttles don't apply. */
+    liveKey?: string;
+}
 
 export interface ThrottleSpec {
     /** Seconds between uses per user / per channel / per endpoint. */
@@ -62,7 +86,16 @@ export interface CommandContext {
     options: Record<string, ArgValue>;
     /** True when re-running because the invoking message was edited; replies update in place. */
     edited: boolean;
-    reply(content: Outgoing, options?: ReplyOptions): Promise<SentMessage>;
+    /** Builders for buttons and menus that run commands and degrade to text hints. */
+    ui: Ui;
+    reply(content: Replyable, options?: ReplyOptions): Promise<SentMessage>;
+    /**
+     * Post `content` as the live message `key` in this channel, or update it in place if it
+     * already exists. A key can be mirrored into other channels and endpoints; all copies update together. The bot remembers this command line, so the message can be regenerated
+     * later: on a timer (`every` seconds, minimum 15), by `bot.live.refresh(key)`, or by a
+     * webhook. Anything can also push content straight to it with `bot.live.update(key, ...)`.
+     */
+    live(key: string, content: Replyable, options?: { every?: number }): Promise<SentMessage>;
 }
 
 export interface CommandServiceOptions {
@@ -95,6 +128,7 @@ export class CommandService {
         bot.events.on('message', (ev) => void service.onMessage(ev));
         bot.events.on('interaction', (ev) => void service.onInteraction(ev));
         bot.events.on('connected', (ep) => void service.syncNative(ep));
+        bot.live.setRefresher((key, record) => service.refreshLive(key, record.source as LiveSource | undefined));
 
         if (options.helpCommand !== false) {
             service.add({
@@ -154,11 +188,57 @@ export class CommandService {
     }
 
     private async onInteraction(ev: InteractionEvent): Promise<void> {
-        if (ev.kind !== 'command') return;
-        await this.dispatch(ev.name.toLowerCase(), ev.argText, ev);
+        if (ev.kind === 'command') {
+            await this.dispatch(ev.name.toLowerCase(), ev.argText, ev);
+            return;
+        }
+        // Controls built with ctx.ui carry a command line; run it as whoever pressed,
+        // through the same auth, throttle and arg checks as if they had typed it.
+        const inPlace = ev.name.startsWith(UPDATE_PAYLOAD);
+        if (!inPlace && !ev.name.startsWith(COMMAND_PAYLOAD)) return;
+        const line = [ev.name.slice(COMMAND_PAYLOAD.length), ...(ev.values ?? [])].join(' ').trim();
+        const [name, ...rest] = line.split(/\s+/);
+        try {
+            if (name) await this.dispatch(name.toLowerCase(), rest.join(' '), ev, { inPlace });
+        } finally {
+            // A press that produced no direct response (e.g. it updated a live message by id)
+            // still has to be acknowledged, or the platform reports the control as failed.
+            await ev.defer?.().catch(() => undefined);
+        }
     }
 
-    private async dispatch(name: string, argText: string, ev: MessageEvent | InteractionEvent): Promise<void> {
+    /** Re-run the command that created a live message; its replies land on that message. */
+    private async refreshLive(key: string, source: LiveSource | undefined): Promise<void> {
+        if (!source || typeof source.line !== 'string') return;
+        const endpoint = this.bot.endpoint(source.endpointId);
+        const [name, ...rest] = source.line.split(/\s+/);
+        const ev: MessageEvent = {
+            type: 'message',
+            id: `live:${key}:${Date.now()}`,
+            text: `${endpoint.commandPrefix}${source.line}`,
+            endpoint,
+            platform: endpoint.platform,
+            user: source.user,
+            channel: source.channel,
+            isDM: source.isDM,
+            reply: async (content, replyOptions) => {
+                // Private replies are errors and notices meant for a person; nobody is here to read
+                // them, and they must not overwrite what everyone is looking at.
+                if (!replyOptions?.ephemeral && !(await this.bot.live.update(key, content))) {
+                    throw new Error(`Live message '${key}' no longer exists.`);
+                }
+                return endpoint.messageRef(source.channel.id, `live:${key}`);
+            },
+        };
+        await this.dispatch(name.toLowerCase(), rest.join(' '), ev, { liveKey: key });
+    }
+
+    private async dispatch(
+        name: string,
+        argText: string,
+        ev: MessageEvent | InteractionEvent,
+        mode: DispatchOptions = {},
+    ): Promise<void> {
         const def = this.commands.get(name);
         if (!def) return;
         if (def.endpoints && !def.endpoints.includes(ev.endpoint.id)) return;
@@ -174,7 +254,7 @@ export class CommandService {
 
         const isEdit = ev.type === 'message' && ev.edited === true;
         // Edits refine an invocation that already paid its throttle cost.
-        if (!isEdit) {
+        if (!isEdit && mode.liveKey === undefined) {
             const wait = this.throttledFor(def, ev);
             if (wait > 0) {
                 // Only surface throttling on explicit native invocations; stay quiet for text spam.
@@ -188,7 +268,7 @@ export class CommandService {
 
         let options: Record<string, ArgValue> = {};
         if (def.args && def.args.length > 0) {
-            const structured = ev.type === 'interaction' ? ev.options : undefined;
+            const structured = ev.type === 'interaction' && ev.kind === 'command' ? ev.options : undefined;
             const parsed = structured ? parseStructuredArgs(def.args, structured) : parseTextArgs(def.args, argText);
             if (parsed.error) {
                 await this.safeReply(ev, `${parsed.error}\nUsage: ${usageFor(def.name, def.args, ev.endpoint.commandPrefix)}`, {
@@ -199,6 +279,7 @@ export class CommandService {
             options = parsed.values;
         }
 
+        let hostUsed = false;
         const ctx: CommandContext = {
             bot: this.bot,
             event: ev,
@@ -211,7 +292,23 @@ export class CommandService {
             argText,
             options,
             edited: isEdit,
-            reply: (content, replyOptions) => ev.reply(content, replyOptions),
+            ui: createUi(ev.endpoint.commandPrefix),
+            reply: (raw, replyOptions) => {
+                const content = asOutgoing(raw);
+                const host = mode.inPlace && ev.type === 'interaction' ? ev.message : undefined;
+                if (host && !hostUsed && !replyOptions?.ephemeral) {
+                    hostUsed = true;
+                    // A control on one copy of a live message updates every copy, on every endpoint.
+                    const liveKey = this.bot.live.keyFor(ev.endpoint.id, host.channelId, host.id);
+                    return (liveKey ? this.bot.live.update(liveKey, content) : host.edit(content)).then(() => host);
+                }
+                return ev.reply(content, replyOptions);
+            },
+            live: (key, raw, liveOptions) => {
+                const content = asOutgoing(raw);
+                const source: LiveSource = { endpointId: ev.endpoint.id, line: `${name} ${argText}`.trim(), user: ev.user, channel: ev.channel, isDM: ev.isDM };
+                return this.bot.live.post(key, ev.endpoint.id, ev.channel.id, content, { source, every: liveOptions?.every });
+            },
         };
 
         // Platforms with an acknowledgement deadline (Discord interactions)

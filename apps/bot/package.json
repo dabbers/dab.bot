@@ -12,6 +12,7 @@
   "dependencies": {
     "@dabbot/adapter-discord": "*",
     "@dabbot/adapter-irc": "*",
+    "@dabbot/adapter-slack": "*",
     "@dabbot/adapter-telegram": "*",
     "@dabbot/commands": "*",
     "@dabbot/core": "*",
