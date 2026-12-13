@@ -200,14 +200,22 @@ export default defineModule<ManageOptions>({
             name: 'delcmd',
             description: 'Remove a chat-defined command: delcmd <name>',
             minLevel: 3,
-            handler: (cctx) => {
+            handler: async (cctx) => {
                 const name = (cctx.args[0] ?? '').toLowerCase();
                 const all = stored();
                 if (!all[name]) return cctx.reply(`'${name}' is not a chat-defined command.`, { ephemeral: true });
                 delete all[name];
                 ctx.storage.set(STORE_KEY, all);
                 commands.remove(name);
-                return cctx.reply(`Command '${name}' removed.`);
+                // Live messages this command keeps fresh would otherwise linger with dead buttons
+                // and a timer re-running a command that is gone.
+                const orphaned = bot.live.keys().filter((key) => {
+                    const line = (bot.live.get(key)?.source as { line?: unknown } | undefined)?.line;
+                    return typeof line === 'string' && line.trim().split(/\s+/)[0].toLowerCase() === name;
+                });
+                for (const key of orphaned) await bot.live.remove(key, { deleteMessage: true });
+                const cleaned = orphaned.length > 0 ? ` Live messages removed: ${orphaned.join(', ')}.` : '';
+                return cctx.reply(`Command '${name}' removed.${cleaned}`);
             },
         });
 

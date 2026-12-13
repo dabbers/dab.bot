@@ -254,6 +254,30 @@ describe('dynamic commands', () => {
         expect(await bot.live.update('board', 'x')).toBe(false);
     });
 
+    it('delcmd removes the live messages its command was keeping fresh', async () => {
+        endpoint.message('!addcmd clock ctx.live("clock", "tick", { every: 30 })', { user: owner });
+        endpoint.message('!addcmd other ctx.live("other", "stay")', { user: owner });
+        await settle();
+        endpoint.message('!clock', { user: owner });
+        endpoint.message('!other', { user: owner });
+        await settle();
+        expect(bot.live.keys().sort()).toEqual(['clock', 'other']);
+        const clockId = bot.live.get('clock')!.targets[0].messageId;
+
+        const removed = endpoint.message('!delcmd clock', { user: owner });
+        await settle();
+        expect(removed.replies[0]?.content.text).toBe("Command 'clock' removed. Live messages removed: clock.");
+        expect(bot.live.keys()).toEqual(['other']);
+        expect(endpoint.refDeletes).toContainEqual(expect.objectContaining({ messageId: clockId }));
+
+        const plain = endpoint.message('!addcmd tmp2 "x"', { user: owner });
+        await settle();
+        const gone = endpoint.message('!delcmd tmp2', { user: owner });
+        await settle();
+        expect(plain.replies).toHaveLength(1);
+        expect(gone.replies[0]?.content.text).toBe("Command 'tmp2' removed.");
+    });
+
     it('mirrors a live message across endpoints and keeps every copy in sync', async () => {
         const tg = new TestEndpoint({ id: 'tg', platform: 'telegram', commandPrefix: '/' });
         bot.addEndpoint(tg);
