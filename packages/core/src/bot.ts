@@ -27,7 +27,7 @@ export class Bot {
     readonly storage: StorageManager;
     auth!: AuthService;
     /** Named, persistent messages that can be updated from anywhere, any time later. */
-    live!: LiveMessages;
+    readonly live: LiveMessages;
 
     private readonly owners: OwnerConfig[];
     private readonly modules = new Map<string, LoadedModule>();
@@ -38,13 +38,15 @@ export class Bot {
         this.log = new Logger('bot', options.logLevel ?? 'info');
         this.storage = new StorageManager(options.storageDir ?? './storage', this.log);
         this.owners = options.owners ?? [];
+        // Exists from construction so services can hook in (setRefresher) before init() opens its store.
+        this.live = new LiveMessages(this.endpoints, this.log.child('live'));
     }
 
     /** Open storage-backed services. Must run before modules load. */
     async init(): Promise<void> {
         if (this.initialized) return;
         this.auth = new AuthService(await this.storage.open('auth'), this.owners, this.log.child('auth'));
-        this.live = new LiveMessages(this.endpoints, await this.storage.open('live'), this.log.child('live'));
+        this.live.open(await this.storage.open('live'));
         this.live.start();
         this.initialized = true;
     }
@@ -59,7 +61,7 @@ export class Bot {
             this.log.info(`[${endpoint.id}] connected as ${endpoint.me?.name ?? '?'}`);
             this.events.emit('connected', endpoint);
             // Copies of live messages on this endpoint may have missed updates while it was away.
-            void this.live?.resync(endpoint.id);
+            void this.live.resync(endpoint.id);
         });
         endpoint.on('disconnected', (reason) => {
             this.log.warn(`[${endpoint.id}] disconnected${reason ? `: ${reason}` : ''}`);
@@ -161,7 +163,7 @@ export class Bot {
 
     async shutdown(): Promise<void> {
         this.log.info('shutting down...');
-        this.live?.stop();
+        this.live.stop();
         for (const name of [...this.modules.keys()].reverse()) {
             await this.unloadModule(name).catch((err) => this.log.error(`unload '${name}' failed:`, err));
         }

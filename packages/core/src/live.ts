@@ -57,18 +57,25 @@ export class LiveMessages {
 
     constructor(
         private readonly endpoints: ReadonlyMap<string, Endpoint>,
-        private readonly store: JsonStore,
         private readonly log: Logger,
     ) {}
 
+    private store: JsonStore | null = null;
+
+    /** Attach the backing store; until then there are no live messages and none can be posted. */
+    open(store: JsonStore): void {
+        this.store = store;
+    }
+
     private all(): Record<string, LiveRecord> {
-        return this.store.get<Record<string, LiveRecord>>(STORE_KEY, {});
+        return this.store?.get<Record<string, LiveRecord>>(STORE_KEY, {}) ?? {};
     }
 
     private save(key: string, record: LiveRecord | undefined): void {
         const all = { ...this.all() };
         if (record) all[key] = record;
         else delete all[key];
+        if (!this.store) throw new Error('live messages are not available before bot.init()');
         this.store.set(STORE_KEY, all);
     }
 

@@ -22,11 +22,12 @@ async function makeBot(): Promise<void> {
             { endpoint: 'tg', userId: 'owner-id' },
         ],
     });
+    // Same order as apps/bot: commands are installed before init() opens storage.
+    CommandService.install(bot, { helpCommand: false });
     endpoint = new TestEndpoint();
     bot.addEndpoint(endpoint);
     await bot.init();
     await endpoint.connect();
-    CommandService.install(bot, { helpCommand: false });
     await bot.loadModule(manage);
 }
 
